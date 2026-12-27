@@ -1,0 +1,48 @@
+# Continuous integration: build, make a rootfs, run the full test suite.
+#
+# Runs on a pinned Ubuntu release, not ubuntu-latest: the suite exercises
+# kernel behaviour (namespaces, cgroup v2, AppArmor's user-namespace
+# policy) that changes between releases. Everything after checkout is
+# `make ci`, so a failing run reproduces locally with `make ci < /dev/null`.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository and the libprocfs submodule
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          submodules: recursive
+
+      - name: Record the environment the suite runs under
+        run: |
+          uname -r
+          gcc --version | head -n 1
+          stat -fc %T /sys/fs/cgroup
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          ls -l /proc/self/fd/0
+
+      # Ubuntu 24.04 attaches a restrictive AppArmor profile to user
+      # namespaces created by unconfined processes, which masks
+      # CAP_SYS_ADMIN inside them (sethostname fails with EPERM). The
+      # rootless test cases need the kernel's own user-namespace
+      # semantics, so the runner gets the upstream default for this job.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build with -Werror, make a rootfs, run the suite
+        run: make ci

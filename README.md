@@ -2,6 +2,7 @@
 
 > A minimal container runtime built from scratch to understand the internals of Docker and Kubernetes
 
+[![CI](https://github.com/Enginerd-2019/minicontainer/actions/workflows/ci.yml/badge.svg)](https://github.com/Enginerd-2019/minicontainer/actions/workflows/ci.yml)
 [![Phase](https://img.shields.io/badge/Phase-8c%20OCI%20bundles-blue)]()
 [![License](https://img.shields.io/badge/License-MIT-green)]()
 [![C Standard](https://img.shields.io/badge/C-C11-orange)]()
@@ -1388,6 +1389,42 @@ make valgrind
 
 Should report: "All heap blocks were freed -- no leaks are possible"
 
+### Continuous Integration
+
+Every push to `master` and every pull request runs
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) on a GitHub-hosted
+`ubuntu-24.04` runner. The image is pinned rather than `ubuntu-latest`
+because the suite exercises kernel behaviour (namespaces, cgroup v2,
+AppArmor's user-namespace policy) that changes between Ubuntu releases.
+The workflow does four things:
+
+1. Checks out the repository with the `libprocfs` submodule.
+2. Prints the environment the suite ran under: kernel, compiler, cgroup
+   filesystem type, the AppArmor user-namespace sysctl, and what stdin
+   is. Read this block first when a run fails.
+3. Sets `kernel.apparmor_restrict_unprivileged_userns=0` for the job.
+   Ubuntu 24.04 ships it as `1`, which attaches an AppArmor profile to
+   user namespaces created by unconfined processes and masks
+   `CAP_SYS_ADMIN` inside them. The rootless `test_uts` cases need the
+   kernel's own user-namespace semantics. This is the same restriction
+   that `make install-apparmor` addresses for the main binary on a
+   workstation; the per-binary profile does not cover the test binaries.
+4. Runs `make ci`.
+
+`make ci` is the whole pipeline as one target, identical locally and on
+the runner: `clean`, a build with `-Werror` added to the usual
+`-Wall -Wextra`, a fresh `./rootfs`, then the complete `make test`. A red
+CI run should reproduce on a workstation with:
+
+```bash
+make ci < /dev/null
+```
+
+The redirect matters. A hosted runner has no terminal, so its stdin is a
+read-only file or pipe. A test that passes from a terminal and fails with
+this redirect has an environment dependency, and that is exactly what CI
+exists to find.
+
 ---
 
 ## Exit Code Conventions
@@ -1583,6 +1620,8 @@ See [docs/decisions.md](docs/decisions.md) for detailed rationale on:
 ```bash
 make              # Build minicontainer
 make test         # Build and run all tests (Phase 0 through 8c: core/mount/overlay/uts/cgroup/net/state/bind/cli/hardening/init/oci/pull + 8a inspector)
+make ci           # What CI runs: clean build with -Werror, fresh rootfs, full test suite
+make rootfs       # Build ./rootfs from host binaries (scripts/build_rootfs.sh)
 make clean        # Remove build artifacts
 make debug        # Build with debug symbols (-g)
 make valgrind     # Run memory leak detection

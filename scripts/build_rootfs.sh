@@ -5,7 +5,10 @@ ROOTFS="$(dirname "$0")/../rootfs"
 
 # Clean slate
 rm -rf "$ROOTFS"
-mkdir -p "$ROOTFS"/{bin,lib,lib64,proc,tmp,etc,etc/ssl/certs}
+# dev/pts is pre-created so it is owned by whoever built the rootfs. The
+# container's devpts setup otherwise creates /dev and /dev/pts itself, as
+# root, and an unprivileged rebuild can no longer remove them.
+mkdir -p "$ROOTFS"/{bin,lib,lib64,proc,tmp,etc,etc/ssl/certs,dev/pts}
 
 # Binaries to include
 BINS=(sh ls echo wc mount grep ps rm env cp chmod mknod cat mkdir hostname id ip ipcs ipcmk ipcrm curl python3 nano sleep)

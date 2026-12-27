@@ -1960,6 +1960,76 @@ off by default, so Phase 0–8b behavior is unchanged without it.
 
 ---
 
+### 40. Continuous Integration on GitHub Actions Through a Single `make ci` Target
+
+**Decision:** Add `.github/workflows/ci.yml`, which runs on every push to
+`master` and every pull request on a pinned `ubuntu-24.04` hosted runner,
+and a `make ci` target that the workflow calls. `make ci` is `clean`, then
+the normal build with `-Werror` added to `-Wall -Wextra`, then `rootfs` (a
+new target wrapping `scripts/build_rootfs.sh`), then `test`. The
+workflow's only other steps are a checkout with submodules, a step that
+prints the environment the suite ran under (kernel, compiler, cgroup
+filesystem type, the AppArmor user-namespace sysctl, and what stdin is),
+and `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` so the
+rootless test cases see upstream kernel user-namespace semantics. Actions
+are pinned to full commit SHAs with the tag recorded in a comment.
+
+**Rationale:**
+- Until now the suite had only ever run from a developer's terminal. A
+  hosted runner has no terminal: its stdin is a read-only file or pipe,
+  not a read-write TTY. Tests that zero-initialise `container_config_t`
+  leave `stdout_fd`/`stderr_fd` at `0`, so the child `dup2`s stdin over
+  stdout and stderr; from a terminal the container command's output
+  lands on the TTY and nobody notices, and with a read-only stdin every
+  write fails and the test aborts. CI is the first environment in which
+  that difference is visible. The first run is expected to be red for
+  this reason, and that is the argument for having the gate.
+- One command, identical locally and on the runner: a red run reproduces
+  with `make ci < /dev/null`. The workflow holds no build logic.
+- `-Werror` only in `ci`: the README's "builds clean under
+  `-Wall -Wextra`" claim becomes a gate rather than a habit, while the
+  developer build keeps warnings visible without making them fatal.
+- Pinned runner image: `ubuntu-latest` would move the kernel, cgroup
+  layout, and AppArmor policy under the tests without a commit.
+- The sysctl step: Ubuntu 24.04's `unprivileged_userns` AppArmor profile
+  masks `CAP_SYS_ADMIN` inside user namespaces created by unconfined
+  processes, so the unprivileged `test_uts` run's `--user --hostname`
+  case fails with `sethostname: Operation not permitted` (Error #19).
+  Setting the sysctl to `0` for the job gives the tests what they assert
+  against: kernel semantics, not distribution policy. The per-binary
+  profile installed by `make install-apparmor` is rendered for the
+  `minicontainer` binary's path and does not cover `test_uts`.
+- SHA pinning: a tag can be moved after the fact; a commit SHA cannot.
+- `build_rootfs.sh` now pre-creates `dev/pts`. A test run leaves
+  `rootfs/dev`, `rootfs/dev/pts`, and the `rootfs/dev/ptmx` symlink
+  behind, created as root by `mount_devpts` inside the container but
+  persisting on the host because the pivoted root is the same
+  directory. A hosted runner never notices (fresh VM per job); a second
+  `make ci` on a workstation failed at `rm -rf rootfs` with `Permission
+  denied`. With the directories pre-created by the invoking user, the
+  only root-owned leftover is the symlink, and removing an entry needs
+  write permission on its parent directory, not ownership of the entry.
+
+**Trade-offs:** x86_64 only, no matrix: the seccomp filter is
+architecture-locked, so other targets would need code changes first.
+`make ci` relies on serial prerequisite order (`clean all rootfs test`);
+`make -j ci` is unsupported. The sysctl step changes the runner's
+security policy for the job's lifetime, which is acceptable on an
+ephemeral hosted runner and is the only privileged step outside the
+`test` target's own `sudo` calls. The step log is the only artifact;
+nothing is uploaded. libprocfs has its own workflow in its own
+repository; this one builds the submodule but runs only minicontainer's
+suite.
+
+**Files affected:** `.github/workflows/ci.yml` (new); `Makefile` (`ci`
+and `rootfs` targets, help text); `scripts/build_rootfs.sh` (`dev/pts`
+pre-created); `README.md` (badge, Continuous Integration section,
+build-target list).
+
+**Implemented:** 2026-12-27
+
+---
+
 ## Errors Found and Fixed
 
 ### Error #1: Typo in WEXITSTATUS Macro

@@ -207,6 +207,22 @@ test: $(TEST_CORE) $(TEST_MOUNT) $(TEST_OVERLAY) $(TEST_UTS) $(TEST_CGROUP) $(TE
 debug: CFLAGS += -g -DDEBUG
 debug: clean all
 
+# Continuous-integration entry point: the whole pipeline as one target, so a
+# failing hosted run reproduces locally with `make ci < /dev/null` (a runner
+# has no terminal; the redirect gives the tests the same read-only stdin).
+# -Werror is added here and only here: the normal build keeps warnings
+# visible without being fatal, while CI turns "builds clean" into a gate.
+# Prerequisites run in order under serial make: clean, build, rootfs, test.
+.PHONY: ci
+ci: CFLAGS += -Werror
+ci: clean all rootfs test
+
+# Build ./rootfs from host binaries. No root needed: the script only copies
+# files, and it removes and recreates the directory itself.
+.PHONY: rootfs
+rootfs:
+	bash scripts/build_rootfs.sh
+
 # Run with valgrind for memory leak detection
 .PHONY: valgrind
 valgrind: debug
@@ -359,7 +375,10 @@ help:
 	@echo "Usage examples:"
 	@echo "  make                  # Build minicontainer"
 	@echo "  make test             # Run all tests"
+	@echo "  ci                  - What CI runs: clean build with -Werror, fresh rootfs, full suite"
+	@echo "  rootfs              - Build ./rootfs from host binaries (scripts/build_rootfs.sh)"
 	@echo "  make clean all        # Clean and rebuild"
+	@echo "  make ci < /dev/null   # Reproduce a CI run locally (non-terminal stdin)"
 	@echo "  sudo ./minicontainer --pid --rootfs ./rootfs /bin/sh"
 	@echo "  sudo ./minicontainer --rootfs ./rootfs --overlay /bin/sh"
 	@echo "  sudo ./minicontainer --pid --rootfs ./rootfs --hostname mycontainer /bin/sh"
